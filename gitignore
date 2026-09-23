@@ -1,0 +1,62 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+.conda/
+conda-env/
+
+# Jupyter Notebook
+.ipynb_checkpoints/
+
+# IDE / Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Python packaging
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+
+# Streamlit
+.streamlit/secrets.toml
+
+# Machine learning model files
+# Remove these lines if you decide to track models with Git LFS
+hotel_model.pkl
+*.joblib
+
+# Temporary / generated files
+*.tmp
+*.temp
+*.bak
+
+# Local data exports
+*.xlsx
+*.xls
+
+# Project-specific documents
+*.pdf
+*.docx
