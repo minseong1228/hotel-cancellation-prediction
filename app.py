@@ -71,6 +71,8 @@ def load_model_and_scaler():
                 model = pickle.load(f)
             with open(scaler_path, "rb") as f:
                 scaler = pickle.load(f)
+            if 1 not in model.classes_:
+                raise ValueError("정답 라벨이 0/1이 아닌 이전 모델입니다. retrain_model.py로 다시 학습해 주세요.")
             return model, scaler, "real"
         except Exception:
             pass

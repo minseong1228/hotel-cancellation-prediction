@@ -25,7 +25,7 @@ for i, cell in enumerate(nb["cells"]):
                 "\n",
                 "# 타겟 변수 매핑 (Canceled -> 1, Not_Canceled -> 0)\n",
                 "# booking_status를 먼저 분리하여 get_dummies 대상에서 제외\n",
-                "if 'booking_status' in df.columns and df['booking_status'].dtype == object:\n",
+                "if 'booking_status' in df.columns and not pd.api.types.is_numeric_dtype(df['booking_status']):\n",
                 "    df['booking_status'] = df['booking_status'].map({'Canceled': 1, 'Not_Canceled': 0})\n",
                 "\n",
                 "# 나머지 범주형 변수 One-Hot Encoding (타겟 변수 booking_status는 제외)\n",

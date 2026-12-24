@@ -29,7 +29,7 @@ if 'Booking_ID' in df.columns:
     print("'Booking_ID' 삭제 완료")
 
 # 4. 타겟 변수 매핑
-if 'booking_status' in df.columns and df['booking_status'].dtype == object:
+if 'booking_status' in df.columns and not pd.api.types.is_numeric_dtype(df['booking_status']):
     df['booking_status'] = df['booking_status'].map({'Canceled': 1, 'Not_Canceled': 0})
     print("타겟 변수 매핑 완료")
 
