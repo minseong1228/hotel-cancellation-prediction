@@ -3,6 +3,7 @@ import pandas as pd
 import numpy as np
 import pickle
 import os
+from math import factorial
 import plotly.graph_objects as go
 import plotly.express as px
 from sklearn.preprocessing import StandardScaler
@@ -114,24 +115,41 @@ FEATURE_NAMES = [
     "no_of_special_requests", "no_of_adults"
 ]
 
+def predict_probs(df_in):
+    """FEATURE_NAMES 컬럼을 가진 DataFrame의 행별 취소 확률을 반환합니다."""
+    feat_names = getattr(scaler, "feature_names_in_", FEATURE_NAMES)
+    full_df = pd.DataFrame(0.0, index=df_in.index, columns=feat_names)
+    for col in FEATURE_NAMES:
+        full_df[col] = df_in[col].astype(float)
+    X = full_df if hasattr(scaler, "feature_names_in_") else full_df.to_numpy()
+    return model.predict_proba(scaler.transform(X))[:, 1]
+
 def predict_prob(lead_time, avg_price, weekend_nights, week_nights, special_req, adults):
-    try:
-        df_in = pd.DataFrame([{
-            "lead_time": lead_time, "avg_price_per_room": avg_price,
-            "no_of_weekend_nights": weekend_nights, "no_of_week_nights": week_nights,
-            "no_of_special_requests": special_req, "no_of_adults": adults,
-        }])
-        n_feat = scaler.n_features_in_ if hasattr(scaler, "n_features_in_") else len(FEATURE_NAMES)
-        if n_feat == len(FEATURE_NAMES):
-            return float(model.predict_proba(scaler.transform(df_in))[0][1])
-        else:
-            feat_names = getattr(scaler, "feature_names_in_", FEATURE_NAMES)
-            full_row = {col: 0.0 for col in feat_names}
-            for k, v in df_in.iloc[0].items():
-                if k in full_row: full_row[k] = v
-            return float(model.predict_proba(scaler.transform(pd.DataFrame([full_row])))[0][1])
-    except Exception:
-        return 0.5
+    row = [lead_time, avg_price, weekend_nights, week_nights, special_req, adults]
+    return float(predict_probs(pd.DataFrame([row], columns=FEATURE_NAMES))[0])
+
+def explain_prediction(values):
+    """
+    각 입력값이 예측 확률을 얼마나 바꿨는지 Shapley value로 계산합니다.
+    기준은 모든 입력이 학습 데이터 평균인 예약이며, 기준 확률 + 영향도 합계 = 예측 확률입니다.
+    """
+    feat_names = list(getattr(scaler, "feature_names_in_", FEATURE_NAMES))
+    baseline = {f: scaler.mean_[feat_names.index(f)] for f in FEATURE_NAMES}
+    n = len(FEATURE_NAMES)
+    # 입력값을 쓸 변수의 모든 조합(2^n)을 한 번에 예측
+    rows = [[values[f] if mask >> i & 1 else baseline[f] for i, f in enumerate(FEATURE_NAMES)]
+            for mask in range(2 ** n)]
+    probs = predict_probs(pd.DataFrame(rows, columns=FEATURE_NAMES))
+    contributions = {}
+    for i, f in enumerate(FEATURE_NAMES):
+        total = 0.0
+        for mask in range(2 ** n):
+            if not mask >> i & 1:
+                size = bin(mask).count("1")
+                weight = factorial(size) * factorial(n - size - 1) / factorial(n)
+                total += weight * (probs[mask | 1 << i] - probs[mask])
+        contributions[f] = total
+    return float(probs[0]), contributions
 
 # ─────────────────────────────────────────────
 # 3. 사이드바
@@ -309,17 +327,17 @@ with tab1:
     # ── SECTION 4: XAI ──
     st.markdown('<div class="section-header">🧠 Section 4 &nbsp;|&nbsp; XAI — 취소 확률 핵심 영향 요인 분석</div>', unsafe_allow_html=True)
 
-    deltas = {
-        "lead_time":              (lead_time - 85.0)    / 85.0,
-        "avg_price_per_room":     (avg_price - 103.4)   / 103.4,
-        "no_of_weekend_nights":   (weekend_nights - 0.81) / max(0.81, 0.1),
-        "no_of_week_nights":      (week_nights - 2.5)   / 2.5,
-        "no_of_special_requests": (special_req - 0.57)  / max(0.57, 0.1),
-        "no_of_adults":           (adults - 1.8)        / 1.8,
+    user_values = {
+        "lead_time": lead_time, "avg_price_per_room": avg_price,
+        "no_of_weekend_nights": weekend_nights, "no_of_week_nights": week_nights,
+        "no_of_special_requests": special_req, "no_of_adults": adults,
     }
-    weights = {"lead_time": 0.38, "avg_price_per_room": -0.15, "no_of_weekend_nights": 0.08,
-               "no_of_week_nights": 0.06, "no_of_special_requests": -0.18, "no_of_adults": 0.05}
-    feature_impacts = {f: deltas[f] * weights[f] * (prob_cancel * (1 - prob_cancel)) * 4 for f in FEATURE_NAMES}
+    base_prob, contributions = explain_prediction(user_values)
+    feature_impacts = {f: v * 100 for f, v in contributions.items()}
+    st.caption(
+        f"모델이 계산한 평균적인 예약의 취소 확률 {base_prob*100:.1f}%에서 "
+        f"아래 영향도를 모두 더하면 현재 예측값 {prob_pct:.1f}%가 됩니다. (Shapley value)"
+    )
     sorted_feats = sorted(feature_impacts.items(), key=lambda x: abs(x[1]), reverse=True)[:6]
     feat_labels_ko = {
         "lead_time": "리드 타임 (일)", "avg_price_per_room": "객실 평균 가격 ($)",
@@ -332,11 +350,11 @@ with tab1:
 
     fig_xai = go.Figure()
     fig_xai.add_trace(go.Bar(y=labels, x=impacts, orientation="h", marker_color=colors,
-        text=[f"{'+' if v>0 else ''}{v:.3f}" for v in impacts], textposition="outside"))
+        text=[f"{v:+.1f}%p" for v in impacts], textposition="outside"))
     fig_xai.add_vline(x=0, line_width=1.5, line_color="rgba(200,220,255,0.4)")
     fig_xai.update_layout(
         title="취소 확률 영향 요인 (빨강: 취소 위험 증가 / 초록: 감소)",
-        xaxis_title="영향도 (Contribution)",
+        xaxis_title="평균적인 예약 대비 취소 확률 변화 (%p)",
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(20,25,50,0.6)",
         font=dict(color="#c8deff"), margin=dict(t=50, b=30, l=20, r=60), height=350, showlegend=False)
     fig_xai.update_xaxes(gridcolor="rgba(100,160,255,0.08)", zeroline=False)
@@ -349,7 +367,7 @@ with tab1:
         direction = "📈 취소 위험 **증가**" if imp > 0 else "📉 취소 위험 **감소**"
         icon = "🔴" if imp > 0 else "🟢"
         with xai_col:
-            st.info(f"**{icon} Top {idx}** · {feat_labels_ko[feat]}\n\n{direction}에 {abs(imp):.3f} 기여")
+            st.info(f"**{icon} Top {idx}** · {feat_labels_ko[feat]}\n\n{direction}에 {abs(imp):.1f}%p 기여")
 
 # ══════════════════════════════════════════════
 # TAB 2: 배치 CSV 분석
@@ -369,18 +387,7 @@ with tab2:
                 st.error(f"❌ 필수 컬럼 누락: {', '.join(missing)}")
             else:
                 df_feat = df_batch[FEATURE_NAMES].copy().fillna(0)
-                try:
-                    n_feat = scaler.n_features_in_ if hasattr(scaler, "n_features_in_") else len(FEATURE_NAMES)
-                    if n_feat == len(FEATURE_NAMES):
-                        probs = model.predict_proba(scaler.transform(df_feat))[:, 1]
-                    else:
-                        feat_names_sc = getattr(scaler, "feature_names_in_", FEATURE_NAMES)
-                        full_df = pd.DataFrame(0.0, index=df_feat.index, columns=feat_names_sc)
-                        for c in FEATURE_NAMES:
-                            if c in full_df.columns: full_df[c] = df_feat[c].values
-                        probs = model.predict_proba(scaler.transform(full_df))[:, 1]
-                except Exception:
-                    probs = np.random.uniform(0.1, 0.9, len(df_feat))
+                probs = predict_probs(df_feat)
 
                 df_batch["취소_확률(%)"]  = (probs * 100).round(2)
                 total_nights_b = (df_batch.get("no_of_weekend_nights", pd.Series([0]*len(df_batch))) +
